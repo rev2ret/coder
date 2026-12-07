@@ -4939,7 +4939,10 @@ curl -X GET http://coder-server:8080/api/v2/organizations/{organization}/chats/m
       "model": "string",
       "model_config": {
         "capabilities": {
-          "reasoning": true
+          "reasoning": true,
+          "reasoning_efforts": [
+            "string"
+          ]
         },
         "frequency_penalty": 0,
         "max_output_tokens": 0,
@@ -5161,7 +5164,10 @@ curl -X POST http://coder-server:8080/api/v2/organizations/{organization}/chats/
   "model": "string",
   "model_config": {
     "capabilities": {
-      "reasoning": true
+      "reasoning": true,
+      "reasoning_efforts": [
+        "string"
+      ]
     },
     "frequency_penalty": 0,
     "max_output_tokens": 0,
@@ -5346,7 +5352,10 @@ curl -X POST http://coder-server:8080/api/v2/organizations/{organization}/chats/
   "model": "string",
   "model_config": {
     "capabilities": {
-      "reasoning": true
+      "reasoning": true,
+      "reasoning_efforts": [
+        "string"
+      ]
     },
     "frequency_penalty": 0,
     "max_output_tokens": 0,

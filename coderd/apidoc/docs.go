@@ -23675,6 +23675,13 @@ const docTemplate = `{
             "properties": {
                 "reasoning": {
                     "type": "boolean"
+                },
+                "reasoning_efforts": {
+                    "description": "ReasoningEfforts lists the reasoning effort levels the model accepts.\nWhen the list is empty, Coder detects them from the model identifier.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
