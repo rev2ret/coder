@@ -27,6 +27,10 @@ type defaultWorkspaceSchedule struct {
 	AutostartSchedule string `json:"autostart_schedule"`
 	// TTLMillis nil means workspaces use the template's default TTL.
 	TTLMillis *int64 `json:"ttl_ms"`
+	// ApplyToExistingWorkspaces keeps the owner's existing workspaces, except
+	// the excluded ones, on this schedule: every save copies it onto them.
+	ApplyToExistingWorkspaces bool        `json:"apply_to_existing_workspaces,omitempty"`
+	ExcludedWorkspaceIDs      []uuid.UUID `json:"excluded_workspace_ids,omitempty"`
 }
 
 // getDefaultWorkspaceSchedule returns the user's saved default schedule, or
@@ -50,6 +54,9 @@ func (s defaultWorkspaceSchedule) sdk() codersdk.UserDefaultWorkspaceSchedule {
 	return codersdk.UserDefaultWorkspaceSchedule{
 		AutostartSchedule: s.AutostartSchedule,
 		TTLMillis:         s.TTLMillis,
+
+		ApplyToExistingWorkspaces: s.ApplyToExistingWorkspaces,
+		ExcludedWorkspaceIDs:      s.ExcludedWorkspaceIDs,
 	}
 }
 
@@ -113,7 +120,11 @@ func (api *API) putUserDefaultWorkspaceSchedule(rw http.ResponseWriter, r *http.
 		})
 		return
 	}
-	sched := defaultWorkspaceSchedule{AutostartSchedule: req.AutostartSchedule}
+	sched := defaultWorkspaceSchedule{
+		AutostartSchedule:         req.AutostartSchedule,
+		ApplyToExistingWorkspaces: req.ApplyToExistingWorkspaces,
+		ExcludedWorkspaceIDs:      req.ExcludedWorkspaceIDs,
+	}
 	if ttl.Valid {
 		millis := time.Duration(ttl.Int64).Milliseconds()
 		sched.TTLMillis = &millis
@@ -133,10 +144,10 @@ func (api *API) putUserDefaultWorkspaceSchedule(rw http.ResponseWriter, r *http.
 		if err != nil {
 			return xerrors.Errorf("update default workspace schedule: %w", err)
 		}
-		if !req.ApplyToExistingWorkspaces {
+		if !sched.ApplyToExistingWorkspaces {
 			return nil
 		}
-		changes, err = api.applyDefaultScheduleToWorkspaces(ctx, tx, user.ID, req.ExcludedWorkspaceIDs, sched)
+		changes, err = api.applyDefaultScheduleToWorkspaces(ctx, tx, user.ID, sched.ExcludedWorkspaceIDs, sched)
 		return err
 	}, nil)
 	if err != nil {

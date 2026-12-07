@@ -62,7 +62,7 @@ type ScheduleSwitchProps = {
 	label: string;
 	description: string;
 	checked: boolean;
-	disabled: boolean;
+	disabled?: boolean;
 	onCheckedChange: (checked: boolean) => void;
 };
 
@@ -90,7 +90,7 @@ export const ScheduleSwitch: React.FC<ScheduleSwitchProps> = ({
 type FieldProps<T> = {
 	value: T;
 	onValueChange: (value: T) => void;
-	disabled: boolean;
+	disabled?: boolean;
 };
 
 type ScheduleSelectProps = FieldProps<string> & {
