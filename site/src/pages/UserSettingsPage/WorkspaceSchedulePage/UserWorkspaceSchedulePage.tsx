@@ -47,16 +47,12 @@ const UserWorkspaceSchedulePage: React.FC = () => {
 					<UserWorkspaceScheduleForm
 						schedule={scheduleQuery.data}
 						now={new Date()}
-						isSubmitting={updateMutation.isPending}
-						submitError={updateMutation.error}
-						onSubmit={(request, { onSuccess }) => {
+						saveError={updateMutation.error}
+						onSave={(request) =>
 							updateMutation.mutate(request, {
-								onSuccess: () => {
-									toast.success("Workspace schedule saved.");
-									onSuccess();
-								},
-							});
-						}}
+								onSuccess: () => toast.success("Workspace schedule saved."),
+							})
+						}
 					/>
 				</>
 			) : (

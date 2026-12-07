@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { UserDefaultWorkspaceSchedule } from "#/api/typesGenerated";
 import { renderComponent } from "#/testHelpers/renderHelpers";
@@ -7,73 +7,82 @@ import { UserWorkspaceScheduleForm } from "./UserWorkspaceScheduleForm";
 
 const eightHours = 8 * 60 * 60 * 1000;
 
+beforeEach(() => {
+	vi.useFakeTimers();
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
 const renderForm = (schedule: Partial<UserDefaultWorkspaceSchedule> = {}) => {
-	const onSubmit = vi.fn();
+	const onSave = vi.fn();
 	renderComponent(
 		<UserWorkspaceScheduleForm
 			schedule={{ autostart_schedule: "", ...schedule }}
 			now={new Date("2026-01-15T12:00:00Z")}
-			isSubmitting={false}
-			submitError={undefined}
-			onSubmit={onSubmit}
+			saveError={undefined}
+			onSave={onSave}
 		/>,
 	);
-	return onSubmit;
+	return {
+		onSave,
+		user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }),
+	};
 };
 
-const save = () =>
-	userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-const saveRequest = async (onSubmit: ReturnType<typeof vi.fn>) => {
-	await save();
-	await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-	return onSubmit.mock.calls[0][0];
+/** Waits out the autosave delay and returns the only request it sent. */
+const savedRequest = async (onSave: ReturnType<typeof vi.fn>) => {
+	await vi.runAllTimersAsync();
+	expect(onSave).toHaveBeenCalledOnce();
+	return onSave.mock.calls[0][0];
 };
 
 test("turning on auto-start saves 9:00 AM on weekdays in the browser timezone", async () => {
-	const onSubmit = renderForm();
-	await userEvent.click(screen.getByRole("switch", { name: "Auto-start" }));
-	expect(await saveRequest(onSubmit)).toEqual({
+	const { onSave, user } = renderForm();
+	await user.click(screen.getByRole("switch", { name: "Auto-start" }));
+	expect(await savedRequest(onSave)).toEqual({
 		autostart_schedule: `CRON_TZ=${getPreferredTimezone()} 00 09 * * 1-5`,
 		ttl_ms: undefined,
 	});
 });
 
-test("editing a switched-off section turns it on", async () => {
-	const onSubmit = renderForm();
-	await userEvent.click(screen.getByRole("button", { name: "Saturday" }));
-	expect((await saveRequest(onSubmit)).autostart_schedule).toBe(
-		`CRON_TZ=${getPreferredTimezone()} 00 09 * * 1,2,3,4,5,6`,
+test("quick edits to a switched-off section turn it on and save once", async () => {
+	const { onSave, user } = renderForm();
+	await user.click(screen.getByRole("button", { name: "Saturday" }));
+	await user.click(screen.getByRole("button", { name: "Sunday" }));
+	expect((await savedRequest(onSave)).autostart_schedule).toBe(
+		`CRON_TZ=${getPreferredTimezone()} 00 09 * * *`,
 	);
 });
 
 test("does not save auto-start without a day", async () => {
-	const onSubmit = renderForm({ autostart_schedule: "CRON_TZ=UTC 0 9 * * 1" });
-	await userEvent.click(screen.getByRole("button", { name: "Monday" }));
-	await save();
-	await waitFor(() =>
-		expect(
-			screen.getByRole("group", { name: "Days of week" }),
-		).toHaveAccessibleDescription("Select at least one day."),
-	);
-	expect(onSubmit).not.toHaveBeenCalled();
+	const { onSave, user } = renderForm({
+		autostart_schedule: "CRON_TZ=UTC 0 9 * * 1",
+	});
+	await user.click(screen.getByRole("button", { name: "Monday" }));
+	await vi.runAllTimersAsync();
+	expect(
+		screen.getByRole("group", { name: "Days of week" }),
+	).toHaveAccessibleDescription("Select at least one day.");
+	expect(onSave).not.toHaveBeenCalled();
 });
 
 test("turning off auto-stop saves no TTL", async () => {
-	const onSubmit = renderForm({ ttl_ms: eightHours });
-	await userEvent.click(screen.getByRole("switch", { name: "Auto-stop" }));
-	expect(await saveRequest(onSubmit)).toEqual({
+	const { onSave, user } = renderForm({ ttl_ms: eightHours });
+	await user.click(screen.getByRole("switch", { name: "Auto-stop" }));
+	expect(await savedRequest(onSave)).toEqual({
 		autostart_schedule: "",
 		ttl_ms: undefined,
 	});
 });
 
-test("applies the schedule to existing workspaces when checked", async () => {
-	const onSubmit = renderForm({ ttl_ms: eightHours });
-	await userEvent.click(
+test("checking the scope option saves it with the schedule", async () => {
+	const { onSave, user } = renderForm({ ttl_ms: eightHours });
+	await user.click(
 		screen.getByRole("checkbox", { name: "Apply to my existing workspaces" }),
 	);
-	expect(await saveRequest(onSubmit)).toEqual({
+	expect(await savedRequest(onSave)).toEqual({
 		autostart_schedule: "",
 		ttl_ms: eightHours,
 		apply_to_existing_workspaces: true,

@@ -1,15 +1,13 @@
 import { cn } from "cn";
-import { useFormik } from "formik";
-import { useId } from "react";
+import { useId, useState } from "react";
 import type {
 	UpdateUserDefaultWorkspaceScheduleRequest,
 	UserDefaultWorkspaceSchedule,
 } from "#/api/typesGenerated";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
-import { Button } from "#/components/Button/Button";
 import { Checkbox } from "#/components/Checkbox/Checkbox";
 import { Label } from "#/components/Label/Label";
-import { Spinner } from "#/components/Spinner/Spinner";
+import { useDebouncedFunction } from "#/hooks/debounce";
 import {
 	DaysOfWeekToggle,
 	ScheduleSection,
@@ -26,8 +24,10 @@ import {
 import type { WorkspaceScheduleFormValues } from "#/pages/WorkspaceSettingsPage/WorkspaceSchedulePage/WorkspaceScheduleForm";
 import { scheduleToFormValues } from "./userWorkspaceSchedule";
 
+/** How long the form waits after the last edit before it saves. */
+const SAVE_DELAY_MS = 1000;
+
 type FormValues = WorkspaceScheduleFormValues & {
-	// A one-time action, so it is never seeded from the saved default.
 	applyToExisting: boolean;
 };
 
@@ -35,12 +35,8 @@ type UserWorkspaceScheduleFormProps = {
 	schedule: UserDefaultWorkspaceSchedule;
 	/** The time whose UTC offset the timezone field shows. */
 	now: Date;
-	isSubmitting: boolean;
-	submitError: unknown;
-	onSubmit: (
-		request: UpdateUserDefaultWorkspaceScheduleRequest,
-		options: { onSuccess: () => void },
-	) => void;
+	saveError: unknown;
+	onSave: (request: UpdateUserDefaultWorkspaceScheduleRequest) => void;
 };
 
 const hasNoDays = (values: WorkspaceScheduleFormValues) =>
@@ -48,41 +44,36 @@ const hasNoDays = (values: WorkspaceScheduleFormValues) =>
 
 export const UserWorkspaceScheduleForm: React.FC<
 	UserWorkspaceScheduleFormProps
-> = ({ schedule, now, isSubmitting, submitError, onSubmit }) => {
+> = ({ schedule, now, saveError, onSave }) => {
 	const applyId = useId();
-	// Without enableReinitialize, a background refetch keeps the user's edits.
-	const form = useFormik<FormValues>({
-		initialValues: {
-			...scheduleToFormValues(schedule),
-			applyToExisting: false,
-		},
-		onSubmit: (values, { resetForm }) => {
-			if (hasNoDays(values)) {
-				return;
-			}
-			onSubmit(
-				{
-					autostart_schedule:
-						formValuesToAutostartRequest(values).schedule ?? "",
-					ttl_ms: formValuesToTTLRequest(values).ttl_ms ?? undefined,
-					...(values.applyToExisting && { apply_to_existing_workspaces: true }),
-				},
-				{
-					onSuccess: () =>
-						resetForm({ values: { ...values, applyToExisting: false } }),
-				},
-			);
-		},
-	});
-	const { values } = form;
+	// Seeded once, so the refetch after a save keeps edits made since.
+	const [values, setValues] = useState<FormValues>(() => ({
+		...scheduleToFormValues(schedule),
+		applyToExisting: schedule.apply_to_existing_workspaces ?? false,
+	}));
+	const { debounced: saveLater } = useDebouncedFunction((next: FormValues) => {
+		if (hasNoDays(next)) {
+			return;
+		}
+		onSave({
+			autostart_schedule: formValuesToAutostartRequest(next).schedule ?? "",
+			ttl_ms: formValuesToTTLRequest(next).ttl_ms ?? undefined,
+			...(next.applyToExisting && { apply_to_existing_workspaces: true }),
+		});
+	}, SAVE_DELAY_MS);
 
+	const edit = (patch: Partial<FormValues>) => {
+		const next = { ...values, ...patch };
+		setValues(next);
+		saveLater(next);
+	};
 	// A switched-off section stays editable, and editing it turns it on.
 	const editAutostart = (patch: Partial<WorkspaceScheduleFormValues>) =>
-		void form.setValues({ ...values, ...patch, autostartEnabled: true });
+		edit({ ...patch, autostartEnabled: true });
 
 	return (
-		<form onSubmit={form.handleSubmit} className="flex flex-col gap-4 pt-3">
-			{Boolean(submitError) && <ErrorAlert error={submitError} />}
+		<div className="flex flex-col gap-4 pt-3">
+			{Boolean(saveError) && <ErrorAlert error={saveError} />}
 
 			<ScheduleSection
 				title="Auto-start"
@@ -92,10 +83,7 @@ export const UserWorkspaceScheduleForm: React.FC<
 					label="Auto-start"
 					description="Start your workspace before you begin your work."
 					checked={values.autostartEnabled}
-					disabled={isSubmitting}
-					onCheckedChange={(checked) =>
-						void form.setFieldValue("autostartEnabled", checked)
-					}
+					onCheckedChange={(autostartEnabled) => edit({ autostartEnabled })}
 				/>
 				<div
 					className={cn(
@@ -107,24 +95,17 @@ export const UserWorkspaceScheduleForm: React.FC<
 						<StartTimeSelect
 							value={values.startTime}
 							onValueChange={(startTime) => editAutostart({ startTime })}
-							disabled={isSubmitting}
 						/>
 						<TimezoneSelect
 							value={values.timezone}
 							onValueChange={(timezone) => editAutostart({ timezone })}
 							now={now}
-							disabled={isSubmitting}
 						/>
 					</div>
 					<DaysOfWeekToggle
 						value={values}
 						onToggle={(day, pressed) => editAutostart({ [day]: pressed })}
-						disabled={isSubmitting}
-						error={
-							form.submitCount > 0 && hasNoDays(values)
-								? "Select at least one day."
-								: undefined
-						}
+						error={hasNoDays(values) ? "Select at least one day." : undefined}
 					/>
 				</div>
 			</ScheduleSection>
@@ -137,18 +118,12 @@ export const UserWorkspaceScheduleForm: React.FC<
 					label="Auto-stop"
 					description="Stop your workspace when you're done to save costs."
 					checked={values.autostopEnabled}
-					disabled={isSubmitting}
-					onCheckedChange={(checked) =>
-						void form.setFieldValue("autostopEnabled", checked)
-					}
+					onCheckedChange={(autostopEnabled) => edit({ autostopEnabled })}
 				/>
 				<div className={cn(!values.autostopEnabled && "opacity-50")}>
 					<StopAfterSelect
 						value={values.ttl}
-						onValueChange={(ttl) =>
-							void form.setValues({ ...values, ttl, autostopEnabled: true })
-						}
-						disabled={isSubmitting}
+						onValueChange={(ttl) => edit({ ttl, autostopEnabled: true })}
 					/>
 				</div>
 			</ScheduleSection>
@@ -158,10 +133,9 @@ export const UserWorkspaceScheduleForm: React.FC<
 					<Checkbox
 						id={applyId}
 						aria-describedby={`${applyId}-help`}
-						disabled={isSubmitting}
 						checked={values.applyToExisting}
 						onCheckedChange={(checked) =>
-							void form.setFieldValue("applyToExisting", checked === true)
+							edit({ applyToExisting: checked === true })
 						}
 					/>
 					<div className="flex flex-col">
@@ -178,24 +152,6 @@ export const UserWorkspaceScheduleForm: React.FC<
 					</div>
 				</div>
 			</ScheduleSection>
-
-			<footer className="flex items-center justify-end gap-2 pt-4">
-				<p role="status" className="m-0 mr-2 text-sm text-content-secondary">
-					{form.dirty && !isSubmitting ? "You have unsaved changes." : ""}
-				</p>
-				<Button
-					type="button"
-					variant="outline"
-					disabled={isSubmitting || !form.dirty}
-					onClick={() => form.resetForm()}
-				>
-					Cancel
-				</Button>
-				<Button type="submit" disabled={isSubmitting || !form.dirty}>
-					<Spinner loading={isSubmitting} />
-					Save
-				</Button>
-			</footer>
-		</form>
+		</div>
 	);
 };
