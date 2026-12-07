@@ -33,21 +33,24 @@ To set your default schedule:
 1. Under **Days of week**, select the days your workspaces start.
 1. Turn on **Auto-stop**.
 1. In **Stop after**, select how many hours a workspace runs after it starts.
-1. Select **Save**.
+
+Coder saves each change automatically and confirms it with a message.
 
 If you leave **Auto-stop** off, your workspaces use their template's default autostop time.
 
 A new workspace gets your default schedule when you create it without a schedule of its own.
-After that, the workspace keeps its own copy: changing your default later doesn't change it.
+After that, the workspace keeps its own copy: changing your default later doesn't change it, unless you apply your default to existing workspaces.
 
 ### Apply your default to existing workspaces
 
-You can also copy your default schedule to the workspaces you already have.
-Coder copies the schedule only when you save with **Apply to my existing workspaces** selected, and the option clears after each save.
+You can also keep the workspaces you already have on your default schedule.
 
 1. On the **Workspace schedule** page, select **Apply to my existing workspaces**.
 1. Optional: under **Exclude workspaces**, search for and add the workspaces that keep their current schedule.
-1. Select **Save**.
+
+While the option is selected, every change to your default is copied to your existing workspaces, except the excluded ones.
+This also replaces a schedule that you set on one of those workspaces since the last change.
+Clear the option to stop copying. Workspaces keep the schedule they have.
 
 Each workspace gets both parts of your default, so if **Auto-start** is off in your default, autostart turns off on those workspaces.
 A new autostop time takes effect the next time each workspace starts.
