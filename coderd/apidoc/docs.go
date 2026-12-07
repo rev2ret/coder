@@ -23535,6 +23535,10 @@ const docTemplate = `{
                     "type": "string",
                     "format": "date-time"
                 },
+                "default_reasoning_effort": {
+                    "description": "DefaultReasoningEffort is the level a request uses when the user\nselects no level. It is one of ReasoningEfforts.",
+                    "type": "string"
+                },
                 "display_name": {
                     "type": "string"
                 },
@@ -23559,7 +23563,7 @@ const docTemplate = `{
                     "format": "uuid"
                 },
                 "reasoning_efforts": {
-                    "description": "ReasoningEfforts lists selectable reasoning effort values through\nthe model's configured maximum.",
+                    "description": "ReasoningEfforts lists the reasoning effort levels a user can select:\nthe levels the model accepts, up to the model's configured maximum.\nWhen every accepted level is above the maximum, it lists the lowest\naccepted level alone.",
                     "type": "array",
                     "items": {
                         "type": "string"

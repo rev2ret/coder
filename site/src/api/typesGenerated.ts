@@ -3249,10 +3249,17 @@ export interface ChatModel {
 	readonly compression_threshold: number;
 	readonly model_config?: ChatModelCallConfig;
 	/**
-	 * ReasoningEfforts lists selectable reasoning effort values through
-	 * the model's configured maximum.
+	 * ReasoningEfforts lists the reasoning effort levels a user can select:
+	 * the levels the model accepts, up to the model's configured maximum.
+	 * When every accepted level is above the maximum, it lists the lowest
+	 * accepted level alone.
 	 */
 	readonly reasoning_efforts?: readonly string[];
+	/**
+	 * DefaultReasoningEffort is the level a request uses when the user
+	 * selects no level. It is one of ReasoningEfforts.
+	 */
+	readonly default_reasoning_effort?: string;
 	/**
 	 * ComputerUseProvider names the computer use tool that Coder sends for
 	 * this model. It is omitted when computer use can't run on the model.
