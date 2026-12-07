@@ -119,7 +119,7 @@ func (s *enterpriseUserQuietHoursScheduleStore) Set(ctx context.Context, db data
 	// running forever.
 	//
 	// Workspace build deadlines are updated when the template admin changes the
-	// template's settings however.
+	// template's autostop requirement however.
 
 	return opts, nil
 }

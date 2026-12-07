@@ -332,6 +332,22 @@ func TestCalculateAutoStop(t *testing.T) {
 			errContains:  "coder server system clock is incorrect",
 		},
 		{
+			// A template save recalculates a build that completed before
+			// the epoch. The stop is found from the save cutoff, the
+			// Wednesday before an off-week Saturday, so it is the Saturday
+			// after that.
+			name:                   "TemplateSaveForBuildBeforeEpoch",
+			buildCompletedAt:       time.Date(2023, 1, 1, 21, 59, 59, 0, sydneyLoc),
+			notBefore:              wednesdayMidnightUTC,
+			templateAllowAutostop:  true,
+			userQuietHoursSchedule: sydneyQuietHours,
+			templateAutostopRequirement: schedule.TemplateAutostopRequirement{
+				DaysOfWeek: 0b00100000, // Saturday
+				Weeks:      2,          // every fortnight
+			},
+			expectedMaxDeadline: saturdayMidnightSydney.AddDate(0, 0, 7).In(time.UTC),
+		},
+		{
 			name:                   "DaylightSavings/OK",
 			buildCompletedAt:       duringDst,
 			templateAllowAutostop:  true,
@@ -403,11 +419,30 @@ func TestCalculateAutoStop(t *testing.T) {
 			expectedMaxDeadline: dstInQuietHoursExpectedTime,
 		},
 		{
-			// Saving at 04:00 in Chatham (UTC+13:45) is after the clock
-			// jump skipped that Sunday's 02:45 quiet-hours start.
-			name:                   "DaylightSavings/ChathamSaveAfterSpringForwardUsesNextWeek",
+			// The build completes Saturday at 12:45 in Chatham (UTC+12:45),
+			// before the clock jump skips Sunday's 02:45 quiet-hours start,
+			// so the build's required stop falls back to Monday at 02:45.
+			// A template save whose cutoff, including leeway, is Sunday at
+			// 04:00 (UTC+13:45) keeps that stop. Monday starts an off week,
+			// so the fallback must also ignore the cadence.
+			name:                   "DaylightSavings/ChathamSaveAfterSpringForwardKeepsMondayStop",
 			buildCompletedAt:       time.Date(2025, time.September, 27, 0, 0, 0, 0, time.UTC),
 			notBefore:              time.Date(2025, time.September, 27, 14, 15, 0, 0, time.UTC),
+			userQuietHoursSchedule: "CRON_TZ=Pacific/Chatham 45 2 * * *",
+			templateAutostopRequirement: schedule.TemplateAutostopRequirement{
+				DaysOfWeek: 0b01000000, // Sunday
+				Weeks:      2,          // every 2 weeks
+			},
+			// September 29 at 02:45 in Chatham (UTC+13:45).
+			expectedMaxDeadline: time.Date(2025, time.September, 28, 13, 0, 0, 0, time.UTC),
+		},
+		{
+			// The build completes Sunday at 01:00 in Chatham (UTC+12:45),
+			// 1h45m before the clock jump skips the 02:45 quiet-hours
+			// start. The startup leeway puts the cutoff after the jump, so
+			// no required stop was missed and the next Sunday is used.
+			name:                   "DaylightSavings/ChathamBuildWithinLeewayOfSpringForwardUsesNextWeek",
+			buildCompletedAt:       time.Date(2025, time.September, 27, 12, 15, 0, 0, time.UTC),
 			userQuietHoursSchedule: "CRON_TZ=Pacific/Chatham 45 2 * * *",
 			templateAutostopRequirement: schedule.TemplateAutostopRequirement{
 				DaysOfWeek: 0b01000000, // Sunday
@@ -458,10 +493,15 @@ func TestCalculateAutoStop(t *testing.T) {
 			expectedMaxDeadline: time.Date(2025, time.April, 12, 15, 0, 0, 0, time.UTC),
 		},
 		{
-			// Saving at the second 03:15 in Chatham still leaves today's
-			// 03:45 quiet-hours start available.
-			name:                   "DaylightSavings/RecoversQuietHoursOnSameDay",
-			buildCompletedAt:       time.Date(2025, time.April, 5, 0, 0, 0, 0, time.UTC),
+			// The build completes more than a week before the save, so the
+			// stop found from it is before the save cutoff. A cron search in
+			// local time from the start of that Sunday reports its 03:45
+			// start an hour early, at the rollback, when the clock reads
+			// 02:45. The save cutoff, the second 03:15, is after that report,
+			// so trusting it would skip that Sunday's 03:45 and wait until the
+			// next Sunday.
+			name:                   "DaylightSavings/ChathamCutoffAfterRollbackUsesSameDay",
+			buildCompletedAt:       time.Date(2025, time.March, 29, 0, 0, 0, 0, time.UTC),
 			notBefore:              time.Date(2025, time.April, 5, 14, 30, 0, 0, time.UTC),
 			userQuietHoursSchedule: "CRON_TZ=Pacific/Chatham 45 3 * * *",
 			templateAutostopRequirement: schedule.TemplateAutostopRequirement{
@@ -472,10 +512,12 @@ func TestCalculateAutoStop(t *testing.T) {
 			expectedMaxDeadline: time.Date(2025, time.April, 5, 15, 0, 0, 0, time.UTC),
 		},
 		{
-			// Saving at the first 03:15 in Chatham (UTC+13:45) precedes
-			// the rollback. Cron can then report an early 02:45 start.
-			name:                   "DaylightSavings/ChathamSaveBeforeRollbackUsesSameDay",
-			buildCompletedAt:       time.Date(2025, time.April, 5, 0, 0, 0, 0, time.UTC),
+			// Same setup as ChathamCutoffAfterRollbackUsesSameDay, but the save
+			// cutoff, the first 03:15 (UTC+13:45), is before what cron reports,
+			// so trusting it would stop the workspace an hour before that Sunday's
+			// 03:45.
+			name:                   "DaylightSavings/ChathamCutoffBeforeRollbackDoesNotStopEarly",
+			buildCompletedAt:       time.Date(2025, time.March, 29, 0, 0, 0, 0, time.UTC),
 			notBefore:              time.Date(2025, time.April, 5, 13, 30, 0, 0, time.UTC),
 			userQuietHoursSchedule: "CRON_TZ=Pacific/Chatham 45 3 * * *",
 			templateAutostopRequirement: schedule.TemplateAutostopRequirement{
@@ -486,10 +528,10 @@ func TestCalculateAutoStop(t *testing.T) {
 			expectedMaxDeadline: time.Date(2025, time.April, 5, 15, 0, 0, 0, time.UTC),
 		},
 		{
-			// Lord Howe rolls back from 02:00 to 01:30. Saving at the
-			// second 01:45 still leaves that Sunday's 02:00 available.
-			name:                   "DaylightSavings/LordHoweUsesQuietHoursOnRollbackDay",
-			buildCompletedAt:       time.Date(2025, time.April, 5, 0, 0, 0, 0, time.UTC),
+			// Lord Howe rolls back 30 minutes, from 02:00 to 01:30. Otherwise
+			// set up like ChathamCutoffAfterRollbackUsesSameDay.
+			name:                   "DaylightSavings/LordHoweCutoffAfterRollbackUsesSameDay",
+			buildCompletedAt:       time.Date(2025, time.March, 29, 0, 0, 0, 0, time.UTC),
 			notBefore:              time.Date(2025, time.April, 5, 15, 15, 0, 0, time.UTC),
 			userQuietHoursSchedule: "CRON_TZ=Australia/Lord_Howe 0 2 * * *",
 			templateAutostopRequirement: schedule.TemplateAutostopRequirement{

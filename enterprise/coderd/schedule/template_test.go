@@ -618,6 +618,96 @@ func TestTemplateUpdateBuildDeadlinesSkip(t *testing.T) {
 	}
 }
 
+// A template save that doesn't change the autostop requirement keeps each
+// running workspace's required stop.
+//
+// In this test, a save on Saturday adds a weekly Sunday requirement. The
+// clock change skips Sunday's 01:00 quiet-hours start, so the required stop
+// is moved to Monday at 01:00. A second save on Sunday afternoon only changes
+// the activity bump and must keep the Monday stop (a search starting from
+// that save would begin after the skipped start and select the following
+// Sunday instead).
+func TestTemplateUpdateBuildDeadlinesKeepsStopMovedByClockChange(t *testing.T) {
+	t.Parallel()
+
+	db, _ := dbtestutil.NewDB(t)
+	ctx := testutil.Context(t, testutil.WaitShort)
+	london, err := time.LoadLocation("Europe/London")
+	require.NoError(t, err)
+
+	// In London, clocks jump from 01:00 to 02:00 on Sunday, March 30, 2025,
+	// skipping that day's 01:00 quiet-hours start.
+	user, err := db.UpdateUserQuietHoursSchedule(ctx, database.UpdateUserQuietHoursScheduleParams{
+		ID:                 dbgen.User(t, db, database.User{}).ID,
+		QuietHoursSchedule: "CRON_TZ=Europe/London 0 1 * * *",
+	})
+	require.NoError(t, err)
+
+	file := dbgen.File(t, db, database.File{CreatedBy: user.ID})
+	templateJob := dbgen.ProvisionerJob(t, db, nil, database.ProvisionerJob{
+		FileID:      file.ID,
+		InitiatorID: user.ID,
+	})
+	templateVersion := dbgen.TemplateVersion(t, db, database.TemplateVersion{
+		OrganizationID: templateJob.OrganizationID,
+		CreatedBy:      user.ID,
+		JobID:          templateJob.ID,
+	})
+	template := dbgen.Template(t, db, database.Template{
+		OrganizationID:  templateJob.OrganizationID,
+		ActiveVersionID: templateVersion.ID,
+		CreatedBy:       user.ID,
+	})
+
+	// The build completes before the template has an autostop requirement.
+	buildResp := dbfake.WorkspaceBuild(t, db, database.WorkspaceTable{
+		OrganizationID: templateJob.OrganizationID,
+		OwnerID:        user.ID,
+		TemplateID:     template.ID,
+	}).Seed(database.WorkspaceBuild{
+		TemplateVersionID: templateVersion.ID,
+	}).Succeeded(dbfake.WithJobCompletedAt(time.Date(2025, time.March, 21, 15, 0, 0, 0, london))).Do()
+
+	userQuietHoursStore, err := schedule.NewEnterpriseUserQuietHoursScheduleStore("CRON_TZ=UTC 0 0 * * *", true)
+	require.NoError(t, err)
+	userQuietHoursStorePtr := &atomic.Pointer[agplschedule.UserQuietHoursScheduleStore]{}
+	userQuietHoursStorePtr.Store(&userQuietHoursStore)
+
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).Leveled(slog.LevelDebug)
+	clock := quartz.NewMock(t)
+	templateScheduleStore := schedule.NewEnterpriseTemplateScheduleStore(userQuietHoursStorePtr, notifications.NewNoopEnqueuer(), logger, clock)
+
+	weeklySunday := agplschedule.TemplateAutostopRequirement{
+		DaysOfWeek: 0b01000000, // Sunday
+		Weeks:      1,
+	}
+	mondayStop := time.Date(2025, time.March, 31, 1, 0, 0, 0, london)
+
+	// Adding the requirement on Saturday, before the clock change, selects
+	// Monday's quiet-hours start because Sunday's is skipped.
+	clock.Set(time.Date(2025, time.March, 29, 12, 0, 0, 0, london))
+	template, err = templateScheduleStore.Set(ctx, db, template, agplschedule.TemplateScheduleOptions{
+		ActivityBump:        time.Hour,
+		AutostopRequirement: weeklySunday,
+	})
+	require.NoError(t, err)
+	build, err := db.GetWorkspaceBuildByID(ctx, buildResp.Build.ID)
+	require.NoError(t, err)
+	require.Equal(t, mondayStop.UTC(), build.MaxDeadline.UTC())
+
+	// A save on Sunday, after the clock change, that only changes the
+	// activity bump keeps the Monday stop.
+	clock.Set(time.Date(2025, time.March, 30, 14, 0, 0, 0, london))
+	_, err = templateScheduleStore.Set(ctx, db, template, agplschedule.TemplateScheduleOptions{
+		ActivityBump:        2 * time.Hour,
+		AutostopRequirement: weeklySunday,
+	})
+	require.NoError(t, err)
+	build, err = db.GetWorkspaceBuildByID(ctx, buildResp.Build.ID)
+	require.NoError(t, err)
+	require.Equal(t, mondayStop.UTC(), build.MaxDeadline.UTC())
+}
+
 func TestNotifications(t *testing.T) {
 	t.Parallel()
 

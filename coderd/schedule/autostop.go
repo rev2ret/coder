@@ -9,6 +9,7 @@ import (
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/schedule/cron"
 	"github.com/coder/coder/v2/coderd/tracing"
 )
 
@@ -44,16 +45,24 @@ type CalculateAutostopParams struct {
 
 	// AutostopRequirementNotBefore is the earliest required stop when
 	// recalculating an existing build. Include any leeway for the change in
-	// this value. Build startup leeway still applies.
+	// this value. The required stop found from build completion plus startup
+	// leeway is kept if it is not before this value. Otherwise the search
+	// restarts from this value.
 	//
 	// E.g. when saving a template, pass the template save time (plus
 	//      AutostopRequirementLeeway to give owners time to see the new
 	//      stop time). If a build completes on Friday and an admin adds a
-	//      weekly Sunday requirement the following Wednesday, the upcoming
-	//      Sunday's quiet hours will be selected. A zero value starts from
-	//      build completion plus startup leeway and selects the previous
-	//      Sunday's quiet hours. That past deadline can cause an unexpected
+	//      weekly Sunday requirement the following Wednesday, the stop found
+	//      from build completion is the previous Sunday's quiet hours, so
+	//      the upcoming Sunday's quiet hours will be selected instead. A zero
+	//      value keeps that past deadline, which can cause an unexpected
 	//      stop on Wednesday, outside quiet hours.
+	//
+	//      Searching from build completion first preserves a stop that a
+	//      clock change moved. If a clock change after the build skips
+	//      Sunday's quiet hours, the build's stop moves to Monday's. A
+	//      search that starts after the clock change would not see the skip
+	//      and would select the next eligible Sunday instead.
 	AutostopRequirementNotBefore time.Time
 }
 
@@ -183,13 +192,49 @@ func calculateMaxDeadline(ctx context.Context, params CalculateAutostopParams, r
 	}
 
 	loc := schedule.Location()
-	buildCompletedAtInLoc := params.WorkspaceBuildCompletedAt.In(loc)
 	// Add the leeway here so we avoid checking today's quiet hours if
 	// the workspace was started shortly before midnight.
-	notBefore := buildCompletedAtInLoc.Add(AutostopRequirementLeeway)
-	if params.AutostopRequirementNotBefore.After(notBefore) {
-		notBefore = params.AutostopRequirementNotBefore.In(loc)
+	buildCutoff := params.WorkspaceBuildCompletedAt.In(loc).Add(AutostopRequirementLeeway)
+
+	// A template save shouldn't fail because a running build's cutoff
+	// predates the epoch, where week numbers aren't defined. A stop
+	// found from such a build would be long past the save anyway. At
+	// build completion, though, such a cutoff means the system clock
+	// is wrong, and failing is intended.
+	isTemplateSave := !params.AutostopRequirementNotBefore.IsZero()
+	skipBuildSearch := isTemplateSave && buildCutoff.Before(TemplateAutostopRequirementEpoch(loc))
+
+	var maxDeadline time.Time
+	if !skipBuildSearch {
+		maxDeadline, err = firstRequiredStop(schedule, requirement, buildCutoff)
+		if err != nil {
+			return time.Time{}, err
+		}
 	}
+	// Prefer the stop found from the build, because a search that
+	// starts after a clock change can miss the stop the change
+	// moved. However, a stop before AutostopRequirementNotBefore
+	// would give the owner too little notice, or would already have
+	// passed.
+	if maxDeadline.Before(params.AutostopRequirementNotBefore) {
+		maxDeadline, err = firstRequiredStop(schedule, requirement, params.AutostopRequirementNotBefore)
+		if err != nil {
+			return time.Time{}, err
+		}
+	}
+	return maxDeadline, nil
+}
+
+// firstRequiredStop returns the first quiet-hours start at or after
+// notBefore on a date the requirement selects. If a clock change at
+// or after notBefore skips the quiet hours on a selected date, it
+// returns the next quiet-hours start on any date. It returns an error
+// if requirement.Weeks > 1 and notBefore is on a date before
+// TemplateAutostopRequirementEpoch, or if it finds no stop within two
+// cadences.
+func firstRequiredStop(schedule *cron.Schedule, requirement TemplateAutostopRequirement, notBefore time.Time) (time.Time, error) {
+	loc := schedule.Location()
+	notBefore = notBefore.In(loc)
 	requirementDays := requirement.DaysMap()
 	searchStart := notBefore
 

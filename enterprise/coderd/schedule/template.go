@@ -115,12 +115,14 @@ func (s *EnterpriseTemplateScheduleStore) Set(ctx context.Context, db database.S
 		tpl.AutostopRequirementWeeks = 1
 	}
 
+	autostopRequirementChanged := int16(opts.AutostopRequirement.DaysOfWeek) != tpl.AutostopRequirementDaysOfWeek ||
+		opts.AutostopRequirement.Weeks != tpl.AutostopRequirementWeeks
+
 	if int64(opts.DefaultTTL) == tpl.DefaultTTL &&
 		int64(opts.ActivityBump) == tpl.ActivityBump &&
 		int64(opts.TimeTilAutostopNotify) == tpl.TimeTilAutostopNotify &&
-		int16(opts.AutostopRequirement.DaysOfWeek) == tpl.AutostopRequirementDaysOfWeek &&
+		!autostopRequirementChanged &&
 		opts.AutostartRequirement.DaysOfWeek == tpl.AutostartAllowedDays() &&
-		opts.AutostopRequirement.Weeks == tpl.AutostopRequirementWeeks &&
 		int64(opts.FailureTTL) == tpl.FailureTTL &&
 		int64(opts.TimeTilDormant) == tpl.TimeTilDormant &&
 		int64(opts.TimeTilDormantAutoDelete) == tpl.TimeTilDormantAutoDelete &&
@@ -217,7 +219,7 @@ func (s *EnterpriseTemplateScheduleStore) Set(ctx context.Context, db database.S
 
 		// Recalculate max_deadline and deadline for all running workspace
 		// builds on this template.
-		err = s.updateWorkspaceBuilds(ctx, tx, template)
+		err = s.updateWorkspaceBuilds(ctx, tx, template, autostopRequirementChanged)
 		if err != nil {
 			return xerrors.Errorf("update workspace builds: %w", err)
 		}
@@ -299,7 +301,7 @@ func (s *EnterpriseTemplateScheduleStore) Set(ctx context.Context, db database.S
 	return template, nil
 }
 
-func (s *EnterpriseTemplateScheduleStore) updateWorkspaceBuilds(ctx context.Context, db database.Store, template database.Template) error {
+func (s *EnterpriseTemplateScheduleStore) updateWorkspaceBuilds(ctx context.Context, db database.Store, template database.Template, autostopRequirementChanged bool) error {
 	ctx, span := tracing.StartSpan(ctx)
 	defer span.End()
 
@@ -317,7 +319,7 @@ func (s *EnterpriseTemplateScheduleStore) updateWorkspaceBuilds(ctx context.Cont
 	}
 
 	for _, build := range builds {
-		err := s.updateWorkspaceBuild(ctx, db, build, template.UpdatedAt)
+		err := s.updateWorkspaceBuild(ctx, db, build, template.UpdatedAt, autostopRequirementChanged)
 		if err != nil {
 			return xerrors.Errorf("update workspace build %q: %w", build.ID, err)
 		}
@@ -326,7 +328,8 @@ func (s *EnterpriseTemplateScheduleStore) updateWorkspaceBuilds(ctx context.Cont
 	return nil
 }
 
-func (s *EnterpriseTemplateScheduleStore) updateWorkspaceBuild(ctx context.Context, db database.Store, build database.WorkspaceBuild, scheduleUpdatedAt time.Time) error {
+//nolint:revive // autostopRequirementChanged describes the save, not a caller-chosen mode.
+func (s *EnterpriseTemplateScheduleStore) updateWorkspaceBuild(ctx context.Context, db database.Store, build database.WorkspaceBuild, scheduleUpdatedAt time.Time, autostopRequirementChanged bool) error {
 	ctx, span := tracing.StartSpan(ctx,
 		trace.WithAttributes(attribute.String("coder.workspace_id", build.WorkspaceID.String())),
 		trace.WithAttributes(attribute.String("coder.workspace_build_id", build.ID.String())),
@@ -381,6 +384,17 @@ func (s *EnterpriseTemplateScheduleStore) updateWorkspaceBuild(ctx context.Conte
 	})
 	if err != nil {
 		return xerrors.Errorf("calculate new autostop for workspace %q: %w", workspace.ID, err)
+	}
+
+	// A save that leaves the autostop requirement unchanged gives no reason
+	// to move a running build's stop, and recalculating can get it wrong: if
+	// the original stop had to be skipped due to a clock change, a search from
+	// this save that begins after the skipped quiet-hours start wouldn't see
+	// the skip and would select a later required day. Keeping the stored stop
+	// also matches the rule that an owner's quiet-hours change doesn't apply
+	// to running builds.
+	if !autostopRequirementChanged && !build.MaxDeadline.IsZero() && !autostop.MaxDeadline.IsZero() {
+		autostop.MaxDeadline = build.MaxDeadline
 	}
 
 	if workspace.AutostartSchedule.Valid {
