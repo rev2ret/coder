@@ -45,12 +45,6 @@ export const NoSchedule: Story = {
 	},
 };
 
-const changeAndSave: Story["play"] = async ({ canvasElement }) => {
-	const canvas = within(canvasElement);
-	await userEvent.click(canvas.getByRole("switch", { name: "Auto-stop" }));
-	await userEvent.click(canvas.getByRole("button", { name: "Save" }));
-};
-
 export const SaveError: Story = {
 	parameters: {
 		queries: [
@@ -65,24 +59,16 @@ export const SaveError: Story = {
 			mockApiError({ message: "Failed to save the default schedule." }),
 		);
 	},
-	play: changeAndSave,
-};
-
-export const Submitting: Story = {
-	parameters: {
-		queries: [
-			{
-				key: userDefaultWorkspaceScheduleKey(MockUserOwner.id),
-				data: MockUserDefaultWorkspaceSchedule,
-			},
-		],
-	},
-	beforeEach: () => {
-		spyOn(API, "updateUserDefaultWorkspaceSchedule").mockReturnValue(
-			new Promise(() => {}),
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByRole("switch", { name: "Auto-stop" }));
+		// Waits out the autosave delay so the screenshot shows the error.
+		await canvas.findByText(
+			"Failed to save the default schedule.",
+			{},
+			{ timeout: 3000 },
 		);
 	},
-	play: changeAndSave,
 };
 
 export const Loading: Story = {
