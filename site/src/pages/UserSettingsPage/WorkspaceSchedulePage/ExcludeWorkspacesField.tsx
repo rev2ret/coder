@@ -27,7 +27,7 @@ import { workspaceScheduleLabel } from "./userWorkspaceSchedule";
 type ExcludeWorkspacesFieldProps = {
 	workspaces: readonly Workspace[];
 	excludedIds: readonly string[];
-	disabled: boolean;
+	disabled?: boolean;
 	error?: string;
 	onChange: (excludedIds: string[]) => void;
 };

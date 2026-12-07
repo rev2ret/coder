@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { screen, spyOn, userEvent, within } from "storybook/test";
+import { spyOn, userEvent, within } from "storybook/test";
 import { API } from "#/api/api";
 import { userDefaultWorkspaceScheduleKey } from "#/api/queries/settings";
 import { workspacesKey } from "#/api/queries/workspaces";
@@ -81,20 +81,24 @@ export const ExcludeWorkspaces: Story = {
 		queries: [
 			{
 				key: userDefaultWorkspaceScheduleKey(MockUserOwner.id),
-				data: MockUserDefaultWorkspaceSchedule,
+				data: {
+					...MockUserDefaultWorkspaceSchedule,
+					apply_to_existing_workspaces: true,
+					excluded_workspace_ids: [mockPixelGardenWorkspace.id],
+				},
 			},
 			{ key: workspacesKey({ q: "owner:me" }), data: mockMyWorkspaces },
 		],
 	},
+};
+
+export const ExcludeWorkspacesPicker: Story = {
+	...ExcludeWorkspaces,
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
 		await userEvent.click(
-			canvas.getByRole("checkbox", { name: "Apply to my existing workspaces" }),
-		);
-		await userEvent.click(
 			canvas.getByRole("button", { name: "Exclude workspaces" }),
 		);
-		await userEvent.click(screen.getByRole("option", { name: /pixel-garden/ }));
 	},
 };
 
@@ -103,7 +107,11 @@ export const AllWorkspacesExcluded: Story = {
 		queries: [
 			{
 				key: userDefaultWorkspaceScheduleKey(MockUserOwner.id),
-				data: MockUserDefaultWorkspaceSchedule,
+				data: {
+					...MockUserDefaultWorkspaceSchedule,
+					apply_to_existing_workspaces: true,
+					excluded_workspace_ids: [mockPixelGardenWorkspace.id],
+				},
 			},
 			{
 				key: workspacesKey({ q: "owner:me" }),
@@ -111,23 +119,6 @@ export const AllWorkspacesExcluded: Story = {
 			},
 		],
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await userEvent.click(
-			canvas.getByRole("checkbox", { name: "Apply to my existing workspaces" }),
-		);
-		await userEvent.click(
-			canvas.getByRole("button", { name: "Exclude workspaces" }),
-		);
-		await userEvent.click(screen.getByRole("option", { name: /pixel-garden/ }));
-		await userEvent.click(canvas.getByRole("button", { name: "Save" }));
-	},
-};
-
-const changeAndSave: Story["play"] = async ({ canvasElement }) => {
-	const canvas = within(canvasElement);
-	await userEvent.click(canvas.getByRole("switch", { name: "Auto-stop" }));
-	await userEvent.click(canvas.getByRole("button", { name: "Save" }));
 };
 
 export const SaveError: Story = {
@@ -145,25 +136,16 @@ export const SaveError: Story = {
 			mockApiError({ message: "Failed to save the default schedule." }),
 		);
 	},
-	play: changeAndSave,
-};
-
-export const Submitting: Story = {
-	parameters: {
-		queries: [
-			{
-				key: userDefaultWorkspaceScheduleKey(MockUserOwner.id),
-				data: MockUserDefaultWorkspaceSchedule,
-			},
-			{ key: workspacesKey({ q: "owner:me" }), data: mockMyWorkspaces },
-		],
-	},
-	beforeEach: () => {
-		spyOn(API, "updateUserDefaultWorkspaceSchedule").mockReturnValue(
-			new Promise(() => {}),
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByRole("switch", { name: "Auto-stop" }));
+		// Waits out the autosave delay so the screenshot shows the error.
+		await canvas.findByText(
+			"Failed to save the default schedule.",
+			{},
+			{ timeout: 3000 },
 		);
 	},
-	play: changeAndSave,
 };
 
 export const Loading: Story = {
@@ -188,6 +170,25 @@ export const LoadError: Story = {
 	beforeEach: () => {
 		spyOn(API, "getUserDefaultWorkspaceSchedule").mockRejectedValue(
 			mockApiError({ message: "Failed to load the default schedule." }),
+		);
+	},
+};
+
+export const WorkspacesLoadError: Story = {
+	parameters: {
+		queries: [
+			{
+				key: userDefaultWorkspaceScheduleKey(MockUserOwner.id),
+				data: {
+					...MockUserDefaultWorkspaceSchedule,
+					apply_to_existing_workspaces: true,
+				},
+			},
+		],
+	},
+	beforeEach: () => {
+		spyOn(API, "getWorkspaces").mockRejectedValue(
+			mockApiError({ message: "Failed to load your workspaces." }),
 		);
 	},
 };
